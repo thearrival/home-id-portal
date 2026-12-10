@@ -8,6 +8,7 @@ const { db, q, now } = require('./src/db');
 const config = require('./src/config');
 const { hashPassword, verifyPassword, validatePassword, createSession, getSession, destroySession, purgeUserSessions, ROLES } = require('./src/auth');
 const { SUBMISSION_TYPES, TYPE_MAP, STATUSES, STATUS_MAP, DEPARTMENT_LIST, FINANCIAL_TYPES } = require('./src/catalog');
+const { normalizeLang, translator } = require('./src/i18n');
 const views = require('./src/views');
 const { seedIfEmpty } = require('./src/seed');
 const { syncSubmission, markErpError } = require('./src/erp');
@@ -49,13 +50,17 @@ function serializeCookie(name, value, { maxAge, httpOnly = true, sameSite = 'Lax
 }
 
 function sendError(req, res, status, message) {
-  res.status(status).send(views.errorView({
+  res.status(status).send(views.errorView({ ctx: ctx(req),
     status,
     message,
     user: req.user,
     unread: req.unread || 0,
     csrf: req.session ? req.session.csrf : '',
   }));
+}
+
+function ctx(req) {
+  return { t: req.t, lang: req.lang, dir: req.dir, langLinks: req.langLinks };
 }
 
 function scopeFor(user) {
@@ -215,6 +220,22 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use((req, res, next) => {
+  const requested = req.query.lang;
+  const lang = normalizeLang(requested || req.cookies.hid_lang || 'en');
+  if (requested) res.append('Set-Cookie', serializeCookie('hid_lang', lang, { maxAge: 365 * 24 * 3600 }));
+  req.lang = lang;
+  req.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  req.t = translator(lang);
+  const withLang = (code) => {
+    const url = new URL(req.originalUrl, 'http://local');
+    url.searchParams.set('lang', code);
+    return `${url.pathname}${url.search}`;
+  };
+  req.langLinks = { en: withLang('en'), ar: withLang('ar') };
+  next();
+});
+
 function requireAuth(req, res, next) {
   if (!req.user) return res.redirect('/login');
   next();
@@ -261,25 +282,25 @@ app.get('/login', (req, res) => {
   if (req.user) return res.redirect('/');
   const csrf = crypto.randomBytes(24).toString('hex');
   res.append('Set-Cookie', serializeCookie(LOGIN_COOKIE, csrf, { maxAge: 600 }));
-  res.send(views.loginView({ csrf }));
+  res.send(views.loginView({ ctx: ctx(req), csrf }));
 });
 
 app.post('/login', (req, res) => {
   const loginCsrf = req.cookies[LOGIN_COOKIE];
   if (!loginCsrf || loginCsrf !== req.body._csrf) {
-    return res.status(403).send(views.loginView({ csrf: loginCsrf || '', error: 'Your sign-in form expired. Please try again.' }));
+    return res.status(403).send(views.loginView({ ctx: ctx(req), csrf: loginCsrf || '', error: 'Your sign-in form expired. Please try again.' }));
   }
   const email = String(req.body.email || '').trim().toLowerCase();
   const password = String(req.body.password || '');
   const key = attemptKey(req, email);
   if (isBlocked(key)) {
-    return res.status(429).send(views.loginView({ csrf: loginCsrf, error: 'Too many attempts. Try again in a few minutes.' }));
+    return res.status(429).send(views.loginView({ ctx: ctx(req), csrf: loginCsrf, error: 'Too many attempts. Try again in a few minutes.' }));
   }
   const user = q.get('SELECT * FROM users WHERE email = ? AND active = 1', email);
   const ok = verifyPassword(password, user ? user.password_hash : DUMMY_HASH) && !!user;
   if (!ok) {
     recordFailure(key);
-    return res.status(401).send(views.loginView({ csrf: loginCsrf, error: 'Email or password is incorrect.' }));
+    return res.status(401).send(views.loginView({ ctx: ctx(req), csrf: loginCsrf, error: 'Email or password is incorrect.' }));
   }
   loginAttempts.delete(key);
   if (req.session) destroySession(req.session.session_id);
@@ -330,7 +351,7 @@ app.get('/', requireAuth, (req, res) => {
     monthly.push({ month: key, label: d.toLocaleString('en', { month: 'short' }), n: row.n, total: row.total });
   }
   const notifications = q.all('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 4', req.user.id);
-  res.send(views.dashboardView({ user: req.user, stats, recent, byDepartment, byEmployee, monthly, unread: req.unread, csrf: req.session.csrf, notifications }));
+  res.send(views.dashboardView({ ctx: ctx(req), user: req.user, stats, recent, byDepartment, byEmployee, monthly, unread: req.unread, csrf: req.session.csrf, notifications }));
 });
 
 /* ------------------------------------------------------------------ */
@@ -358,7 +379,7 @@ app.get('/submissions', requireAuth, (req, res) => {
       WHERE ${where} ORDER BY ${orderBy(filters.sort)} LIMIT ? OFFSET ?`,
     ...params, perPage, (page - 1) * perPage
   );
-  res.send(views.submissionsView({ user: req.user, rows, filters, total, page: Math.min(page, pages), pages, unread: req.unread, csrf: req.session.csrf }));
+  res.send(views.submissionsView({ ctx: ctx(req), user: req.user, rows, filters, total, page: Math.min(page, pages), pages, unread: req.unread, csrf: req.session.csrf }));
 });
 
 app.get('/exports/submissions.csv', requireAuth, (req, res) => {
@@ -384,7 +405,7 @@ function formData(req, res, errors = [], values = {}) {
   const suppliers = q.all('SELECT id, name FROM suppliers ORDER BY name');
   const customers = q.all('SELECT id, name FROM customers ORDER BY name');
   const projects = q.all('SELECT id, code, name FROM projects ORDER BY code');
-  res.status(errors.length ? 422 : 200).send(views.submissionFormView({
+  res.status(errors.length ? 422 : 200).send(views.submissionFormView({ ctx: ctx(req),
     user: req.user, values, errors, suppliers, customers, projects, unread: req.unread, csrf: req.session.csrf,
   }));
 }
@@ -512,7 +533,7 @@ app.get('/submissions/:id', requireAuth, (req, res) => {
   const erpLink = q.get('SELECT * FROM erp_links WHERE submission_id = ?', sub.id);
   const transitions = transitionsFor(req.user, sub);
   const canOwnerAct = req.user.id === sub.employee_id && (sub.status === 'draft' || sub.status === 'rejected');
-  res.send(views.submissionDetailView({
+  res.send(views.submissionDetailView({ ctx: ctx(req),
     user: req.user, sub, docs, events, comments, erpLink,
     canReview: canReview(req.user, sub), canOwnerAct, transitions,
     unread: req.unread, csrf: req.session.csrf,
@@ -621,7 +642,7 @@ app.get('/notifications', requireAuth, (req, res) => {
       WHERE n.user_id = ? ORDER BY n.created_at DESC LIMIT 100`,
     req.user.id
   );
-  res.send(views.notificationsView({ user: req.user, rows, unread: req.unread, csrf: req.session.csrf }));
+  res.send(views.notificationsView({ ctx: ctx(req), user: req.user, rows, unread: req.unread, csrf: req.session.csrf }));
 });
 
 app.post('/notifications/read', requireAuth, checkCsrf, (req, res) => {
@@ -636,7 +657,7 @@ app.get('/directory', requireAuth, (req, res) => {
   const suppliers = q.all('SELECT * FROM suppliers ORDER BY name');
   const customers = q.all('SELECT * FROM customers ORDER BY name');
   const projects = q.all('SELECT p.*, c.name AS customer_name FROM projects p LEFT JOIN customers c ON c.id = p.customer_id ORDER BY p.code');
-  res.send(views.directoryView({ user: req.user, suppliers, customers, projects, unread: req.unread, csrf: req.session.csrf }));
+  res.send(views.directoryView({ ctx: ctx(req), user: req.user, suppliers, customers, projects, unread: req.unread, csrf: req.session.csrf }));
 });
 
 /* ------------------------------------------------------------------ */
@@ -645,7 +666,7 @@ app.get('/directory', requireAuth, (req, res) => {
 app.get('/admin/users', requireRole('admin'), (req, res) => {
   const users = q.all('SELECT id, name, email, role, department, active, created_at FROM users ORDER BY name');
   const auditRows = q.all('SELECT a.*, u.name AS actor_name FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id ORDER BY a.id DESC LIMIT 25');
-  res.send(views.usersView({ user: req.user, users, auditRows, unread: req.unread, csrf: req.session.csrf, notice: req.query.notice, error: req.query.error }));
+  res.send(views.usersView({ ctx: ctx(req), user: req.user, users, auditRows, unread: req.unread, csrf: req.session.csrf, notice: req.query.notice, error: req.query.error }));
 });
 
 app.post('/admin/users', requireRole('admin'), checkCsrf, (req, res) => {
