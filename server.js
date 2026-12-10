@@ -12,6 +12,7 @@ const views = require('./src/views');
 const { seedIfEmpty } = require('./src/seed');
 const { syncSubmission, markErpError } = require('./src/erp');
 const { notify, notifyRoles } = require('./src/notify');
+const { sendMail } = require('./src/mailer');
 const { e, fmtMoney, fmtDate } = require('./src/util');
 
 const app = express();
@@ -472,6 +473,10 @@ app.post('/submissions', requireAuth, (req, res, next) => {
 
     if (status === 'submitted') {
       notifyRoles(['manager', 'finance', 'admin'], submissionId, `New submission ${ref} by ${req.user.name}: ${title}`, req.user.id);
+      void sendMail({
+        subject: `New ${type.label} ${ref}`,
+        text: `${req.user.name} submitted ${ref}\n${title}\nAmount: ${amount == null ? 'n/a' : `${currency} ${amount}`}\nDepartment: ${req.user.department}\n\nReview it in the Home-ID portal.`,
+      });
     }
     res.redirect(`/submissions/${submissionId}?notice=${encodeURIComponent(status === 'draft' ? 'Draft saved.' : 'Submitted for review.')}`);
   } catch (err) {
@@ -544,6 +549,10 @@ app.post('/submissions/:id/status', requireAuth, checkCsrf, (req, res) => {
   const label = STATUS_MAP[target] ? STATUS_MAP[target].label : target;
   if (sub.employee_id !== req.user.id) notify(sub.employee_id, sub.id, `Your submission ${sub.ref} is now ${label}.`);
   if (target === 'submitted') notifyRoles(['manager', 'finance', 'admin'], sub.id, `Submission ${sub.ref} was resubmitted by ${req.user.name}.`, req.user.id);
+  void sendMail({
+    subject: `${sub.ref} is now ${label}`,
+    text: `Submission ${sub.ref} (${sub.title})\nFrom: ${sub.status} → ${target}\nBy: ${req.user.name}${note ? `\n\nNote: ${note}` : ''}`,
+  });
 
   let notice = `Status updated to ${label}.`;
   if (target === 'approved') {
@@ -554,6 +563,7 @@ app.post('/submissions/:id/status', requireAuth, checkCsrf, (req, res) => {
     } catch (err) {
       markErpError(sub.id, err.message);
       notifyRoles(['finance', 'admin'], sub.id, `ERP sync failed for ${sub.ref}. Please retry.`);
+      void sendMail({ subject: `ERP sync failed for ${sub.ref}`, text: err.message });
       notice = 'Approved, but the ERP sync failed. Finance or an administrator can retry it.';
     }
   }

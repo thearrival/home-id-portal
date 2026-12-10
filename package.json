@@ -12,9 +12,12 @@
     "backup": "node --env-file-if-exists=.env scripts/backup.js",
     "create-admin": "node --env-file-if-exists=.env scripts/create-admin.js"
   },
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "dependencies": {
     "express": "^5.1.0",
-    "multer": "^2.0.2"
+    "multer": "^2.0.2",
+    "nodemailer": "^10.6.6"
   }
 }

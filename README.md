@@ -90,6 +90,9 @@ Copy `.env.example` to `.env`. `npm start` loads it automatically (`--env-file-i
 | `PORTAL_UPLOAD_DIR` | Private upload directory (default `./uploads`) |
 | `ERP_MODE` | `mock` (default) or `live` |
 | `ERP_BASE_URL`, `ERP_API_KEY` | Real ERP/CRM connection values |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | Outgoing mail server |
+| `SMTP_USER`, `SMTP_PASS` | Mailbox credentials |
+| `MAIL_TO`, `MAIL_FROM` | Notification recipient (default `info@home-idgroup.com`) and sender |
 
 ## Security notes
 
@@ -124,7 +127,7 @@ The portal is intentionally built around this boundary rather than as an isolate
 ## Known limitations / next steps
 
 - The UI is English-only; an Arabic/RTL interface is the next localisation step.
-- No email delivery yet (notifications are in-app).
+- Email delivery is wired through SMTP to `info@home-idgroup.com`; it needs the mailbox SMTP credentials to send.
 - No virus scanning (magic-byte and type validation only).
 - No SSO / Active Directory yet.
 - Documents cannot be edited after creation (owners can resubmit rejected submissions and comment; drafts can be submitted).
