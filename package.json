@@ -10,7 +10,8 @@
     "seed": "node --env-file-if-exists=.env src/seed.js",
     "test": "node tests/api.test.js",
     "backup": "node --env-file-if-exists=.env scripts/backup.js",
-    "create-admin": "node --env-file-if-exists=.env scripts/create-admin.js"
+    "create-admin": "node --env-file-if-exists=.env scripts/create-admin.js",
+    "rotate-passwords": "node --env-file-if-exists=.env scripts/rotate-passwords.js"
   },
   "engines": {
     "node": ">=22"
